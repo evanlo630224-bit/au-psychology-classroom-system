@@ -414,6 +414,70 @@ def get_all_authorized_users():
 def save_open_period(semester,start_date,end_date):
     with engine.begin() as c:
         c.execute(update(open_periods).values(is_active=False)); c.execute(insert(open_periods).values(semester=semester,start_date=_date(start_date),end_date=_date(end_date),is_active=True,created_at=datetime.now()))
+
+def ensure_default_reservation_periods():
+    """Ensure future predefined periods exist without activating them."""
+    with engine.begin() as c:
+        winter = c.execute(
+            select(open_periods)
+            .where(open_periods.c.semester == "115年寒假")
+            .limit(1)
+        ).first()
+
+        if not winter:
+            c.execute(
+                insert(open_periods).values(
+                    semester="115年寒假",
+                    start_date=_date("2027-01-11"),
+                    end_date=_date("2027-02-21"),
+                    is_active=False,
+                    created_at=datetime.now(),
+                )
+            )
+    return True
+
+
+def get_all_open_periods():
+    with engine.connect() as c:
+        rows = c.execute(
+            select(open_periods)
+            .order_by(open_periods.c.start_date.asc(), open_periods.c.id.asc())
+        ).all()
+    return [dict(r._mapping) for r in rows]
+
+
+def set_open_period_active(period_id, active=True):
+    period_id = int(period_id)
+
+    with engine.begin() as c:
+        target = c.execute(
+            select(open_periods)
+            .where(open_periods.c.id == period_id)
+            .limit(1)
+        ).first()
+
+        if not target:
+            raise ValueError("找不到指定的借用期間。")
+
+        if active:
+            c.execute(update(open_periods).values(is_active=False))
+
+        c.execute(
+            update(open_periods)
+            .where(open_periods.c.id == period_id)
+            .values(is_active=bool(active))
+        )
+
+    log_action(
+        "SET_OPEN_PERIOD_ACTIVE",
+        "open_period",
+        str(period_id),
+        f"active={bool(active)}",
+    )
+    return True
+
+
+
 def get_active_open_period():
     with engine.connect() as c:r=c.execute(select(open_periods).where(open_periods.c.is_active.is_(True)).order_by(open_periods.c.id.desc()).limit(1)).first()
     return dict(r._mapping) if r else None
@@ -1378,5 +1442,6 @@ def initialize_database_once():
     """Fast startup with active booking uniqueness protection."""
     metadata.create_all(engine)
     ensure_active_booking_unique_index()
+    ensure_default_reservation_periods()
     return True
 

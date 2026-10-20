@@ -95,7 +95,7 @@ def admin_password():
             return str(st.secrets["admin"]["password"])
     except Exception:
         pass
-    return os.getenv("ADMIN_PASSWORD", "Asiapsy5712!")
+    return os.getenv("ADMIN_PASSWORD", "admin123")
 
 
 def valid_email(value):
@@ -625,6 +625,11 @@ def cached_active_period():
     return get_active_open_period()
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def cached_all_open_periods():
+    return get_all_open_periods()
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def cached_course_semesters():
     return get_course_semesters()
@@ -902,7 +907,7 @@ def login_page():
     with q4:
         if st.button(f'▥  {p["news_title"]}\n\n{p["news_sub"]}', use_container_width=True, key="quick_news"): _set_public_page("news")
     copyright_text="© 2026 Department of Psychology, Asia University" if lang=="English" else "© 2026 亞洲大學心理學系"
-    st.markdown(f'<div class="footer-note">AU-PCRS V10.24 Roster Filter & Separate Delete Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="footer-note">AU-PCRS V10.25 Winter Break Period Setup Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
     return None
 
 
@@ -1791,27 +1796,111 @@ def admin_page():
         return None
 
     if section == "開放期間":
+        if "open_period_notice" in st.session_state:
+            st.success(st.session_state.pop("open_period_notice"))
+
         current = cached_active_period()
         if current:
             st.info(
-                f"目前：{current['semester']}｜"
+                f"目前啟用：{current['semester']}｜"
                 f"{current['start_date']} ～ {current['end_date']}"
             )
+        else:
+            st.warning("目前沒有啟用中的借用期間。")
+
+        st.markdown("### 已設定借用期間")
+        periods = cached_all_open_periods()
+
+        if periods:
+            period_display = [
+                {
+                    "名稱": row["semester"],
+                    "開始日期": row["start_date"],
+                    "結束日期": row["end_date"],
+                    "狀態": "啟用" if row["is_active"] else "不啟用",
+                }
+                for row in periods
+            ]
+            st.dataframe(
+                pd.DataFrame(period_display),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+            period_map = {row["id"]: row for row in periods}
+            selected_period_id = st.selectbox(
+                "選擇借用期間",
+                list(period_map.keys()),
+                format_func=lambda pid: (
+                    f"{period_map[pid]['semester']}｜"
+                    f"{period_map[pid]['start_date']}～"
+                    f"{period_map[pid]['end_date']}｜"
+                    f"{'啟用' if period_map[pid]['is_active'] else '不啟用'}"
+                ),
+                key="open_period_selector",
+            )
+
+            col_a, col_b = st.columns(2)
+
+            if col_a.button(
+                "啟用選定期間",
+                use_container_width=True,
+                key="activate_selected_period",
+            ):
+                set_open_period_active(selected_period_id, True)
+                clear_data_cache()
+                st.session_state["open_period_notice"] = "已啟用選定借用期間。"
+                st.rerun()
+
+            if col_b.button(
+                "設為不啟用",
+                use_container_width=True,
+                key="deactivate_selected_period",
+            ):
+                set_open_period_active(selected_period_id, False)
+                clear_data_cache()
+                st.session_state["open_period_notice"] = "已將選定借用期間設為不啟用。"
+                st.rerun()
+
+        st.caption(
+            "115年寒假已預先建立：2027/01/11～2027/02/21，"
+            "目前預設為「不啟用」。待正式開放時，再選取該期間並按「啟用選定期間」。"
+        )
+
+        st.divider()
+        st.markdown("### 新增並啟用借用期間")
 
         left, right = st.columns(2)
         with left:
-            start_date = st.date_input("開始日期", value=date.today(), key="period_start")
+            start_date = st.date_input(
+                "開始日期",
+                value=date.today(),
+                key="period_start",
+            )
         with right:
-            end_date = st.date_input("結束日期", value=date.today(), key="period_end")
-        semester = st.text_input("學期", value=current["semester"] if current else "115-1")
+            end_date = st.date_input(
+                "結束日期",
+                value=date.today(),
+                key="period_end",
+            )
+
+        semester = st.text_input(
+            "學期／期間名稱",
+            value=current["semester"] if current else "115-1",
+        )
 
         if st.button("儲存並啟用", use_container_width=True):
             if start_date > end_date:
                 st.error("結束日期不得早於開始日期。")
             else:
-                save_open_period(semester, str(start_date), str(end_date))
+                save_open_period(
+                    semester,
+                    str(start_date),
+                    str(end_date),
+                )
                 clear_data_cache()
-                st.success("開放期間已儲存。")
+                st.session_state["open_period_notice"] = "開放期間已儲存並啟用。"
+                st.rerun()
 
         st.divider()
         st.markdown("### 借用審核模式")
@@ -1822,12 +1911,18 @@ def admin_page():
             help="關閉時，所有申請先進入待審核；開啟時，通過日期、開放期間及衝堂檢查後立即核准。",
         )
         if auto_approve != current_auto:
-            set_setting("auto_approve_bookings", str(bool(auto_approve)).lower())
+            set_setting(
+                "auto_approve_bookings",
+                str(bool(auto_approve)).lower(),
+            )
             clear_data_cache()
             st.success("審核模式已更新。")
             st.rerun()
 
-        st.caption("系統開放時間的文字公告，可至「公告管理」新增或修改，公告類別選擇「開放時間」。")
+        st.caption(
+            "系統開放時間的文字公告，可至「公告管理」新增或修改，"
+            "公告類別選擇「開放時間」。"
+        )
         return None
 
     if section == "課表管理":
@@ -2281,7 +2376,7 @@ def admin_page():
     return None
 
 
-st.set_page_config(page_title="AU-PCRS V10.24", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="AU-PCRS V10.25", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
 for key, value in {"language": "中文", "user": None, "admin": False, "public_page": "login", "portal_message": ""}.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -2335,8 +2430,8 @@ with st.sidebar:
         st.session_state.language = selected_language
         st.rerun()
 
-    st.caption("AU-PCRS V10.24")
-    st.caption("Roster Filter & Separate Delete Edition")
+    st.caption("AU-PCRS V10.25")
+    st.caption("Winter Break Period Setup Edition")
     if st.button(t["logout"], use_container_width=True, key="sidebar_logout"):
         st.session_state.user = None
         st.session_state.admin = False

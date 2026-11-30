@@ -562,13 +562,84 @@ def set_course_semester_active(semester,active):
 def delete_course_semester(semester):
     with engine.begin() as c:r=c.execute(delete(course_blocks).where(course_blocks.c.semester==semester))
     return r.rowcount or 0
-def get_course_blocks(booking_date,room,semester=None):
-    d=_date(booking_date)
-    if semester is None:
-        p=get_active_open_period(); semester=p["semester"] if p else None
-    cond=[course_blocks.c.room==room,course_blocks.c.weekday==d.weekday(),course_blocks.c.is_active.is_(True)]
-    if semester:cond.append(course_blocks.c.semester==semester)
-    with engine.connect() as c:return _rows(c.execute(select(course_blocks).where(and_(*cond)).order_by(course_blocks.c.start_time)))
+
+def get_course_blocks_by_semester(semester):
+    """Return all imported schedule/occupancy blocks for one period."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(course_blocks)
+            .where(course_blocks.c.semester == semester)
+            .order_by(
+                course_blocks.c.room.asc(),
+                course_blocks.c.weekday.asc(),
+                course_blocks.c.start_time.asc(),
+            )
+        ).all()
+    return [dict(row._mapping) for row in rows]
+
+
+def delete_course_blocks_by_semester(semester):
+    """Delete imported schedule/occupancy blocks for one period only."""
+    with engine.begin() as conn:
+        result = conn.execute(
+            delete(course_blocks).where(
+                course_blocks.c.semester == semester
+            )
+        )
+    count = int(result.rowcount or 0)
+    log_action(
+        "DELETE_COURSE_BLOCKS_BY_PERIOD",
+        "course_blocks",
+        semester,
+        f"Deleted {count} course blocks",
+    )
+    return count
+
+
+
+def get_course_blocks(booking_date, room, semester=None):
+    """
+    Get imported schedule/occupancy blocks for the date and room.
+
+    When semester is omitted, the reservation period containing booking_date
+    is used. This keeps 115-1 and 115年寒假 schedule data separate.
+    """
+    booking_day = _date(booking_date)
+
+    if not semester:
+        with engine.connect() as conn:
+            period_row = conn.execute(
+                select(open_periods)
+                .where(and_(
+                    open_periods.c.start_date <= booking_day,
+                    open_periods.c.end_date >= booking_day,
+                ))
+                .order_by(open_periods.c.start_date.desc())
+                .limit(1)
+            ).first()
+        if period_row:
+            semester = period_row._mapping["semester"]
+
+    if not semester:
+        return []
+
+    weekday = booking_day.weekday()
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(course_blocks)
+            .where(and_(
+                course_blocks.c.semester == semester,
+                course_blocks.c.room == room,
+                course_blocks.c.weekday == weekday,
+                course_blocks.c.is_active == True,
+            ))
+            .order_by(course_blocks.c.start_time.asc())
+        ).all()
+
+    return [dict(row._mapping) for row in rows]
+
+
 
 def get_course_blocks_for_date(booking_date, room, semester=None):
     """Backward-compatible alias for course lookup by date and room."""

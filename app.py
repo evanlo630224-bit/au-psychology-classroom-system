@@ -95,7 +95,7 @@ def admin_password():
             return str(st.secrets["admin"]["password"])
     except Exception:
         pass
-    return os.getenv("ADMIN_PASSWORD", "Asiapsy5712!")
+    return os.getenv("ADMIN_PASSWORD", "admin123")
 
 
 def valid_email(value):
@@ -624,6 +624,11 @@ def cached_database_health():
 def cached_active_period():
     return get_active_open_period()
 
+@st.cache_data(ttl=60, show_spinner=False)
+def cached_course_blocks_by_semester(semester):
+    return get_course_blocks_by_semester(semester)
+
+
 
 @st.cache_data(ttl=120, show_spinner=False)
 def cached_all_open_periods():
@@ -907,7 +912,7 @@ def login_page():
     with q4:
         if st.button(f'▥  {p["news_title"]}\n\n{p["news_sub"]}', use_container_width=True, key="quick_news"): _set_public_page("news")
     copyright_text="© 2026 Department of Psychology, Asia University" if lang=="English" else "© 2026 亞洲大學心理學系"
-    st.markdown(f'<div class="footer-note">AU-PCRS V10.25 Winter Break Period Setup Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="footer-note">AU-PCRS V10.26 Winter Break Schedule Import Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
     return None
 
 
@@ -1926,40 +1931,121 @@ def admin_page():
         return None
 
     if section == "課表管理":
-        semester = st.text_input("匯入學期", value="115-1", key="course_semester")
-        replace = st.checkbox("清除此學期既有課表")
-        upload = st.file_uploader("課表Excel", type=["xlsx"], key="course_upload")
+        if "course_management_notice" in st.session_state:
+            st.success(st.session_state.pop("course_management_notice"))
 
-        if upload is not None:
-            frame = pd.read_excel(upload, dtype=str).fillna("")
-            st.dataframe(frame.head(20), use_container_width=True, hide_index=True)
-            if st.button("確認匯入課表", use_container_width=True):
+        st.markdown("### 課表／教室占用時段管理")
+
+        periods = cached_all_open_periods()
+        if not periods:
+            st.warning("目前尚未設定任何借用期間。")
+            return None
+
+        period_names = [row["semester"] for row in periods]
+        selected_semester = st.selectbox(
+            "選擇要管理的借用期間",
+            period_names,
+            key="course_period_selector",
+        )
+
+        selected_period = next(
+            row for row in periods
+            if row["semester"] == selected_semester
+        )
+
+        st.info(
+            f"目前管理期間：{selected_semester}｜"
+            f"{selected_period['start_date']} ～ {selected_period['end_date']}｜"
+            f"{'啟用' if selected_period['is_active'] else '不啟用'}"
+        )
+
+        if selected_semester == "115年寒假":
+            st.caption(
+                "可單獨匯入 115年寒假（116/1/11～116/2/21）的教室占用時段。"
+                "寒假資料與 115-1 課表分開保存，不會互相覆蓋。"
+            )
+
+        upload = st.file_uploader(
+            "匯入 Excel 課表／教室占用時段",
+            type=["xlsx"],
+            key=f"course_upload_{selected_semester}",
+        )
+
+        replace_existing = st.checkbox(
+            f"覆蓋「{selected_semester}」既有課表／占用時段",
+            value=False,
+            key=f"replace_course_{selected_semester}",
+        )
+
+        st.caption(
+            "Excel欄位：教室、星期、開始時間、結束時間、課程名稱、教師。"
+        )
+
+        if st.button(
+            f"匯入「{selected_semester}」時段資料",
+            use_container_width=True,
+            key=f"import_course_{selected_semester}",
+        ):
+            if upload is None:
+                st.error("請先選擇 Excel 檔案。")
+            else:
                 try:
-                    result = add_course_blocks(frame, semester, replace)
+                    frame = pd.read_excel(upload, dtype=str).fillna("")
+                    result = add_course_blocks(
+                        frame,
+                        selected_semester,
+                        replace=replace_existing,
+                    )
                     clear_data_cache()
-                    st.success(result)
+                    st.session_state["course_management_notice"] = (
+                        f"{selected_semester} 時段資料匯入完成：{result}"
+                    )
+                    st.rerun()
                 except Exception as exc:
                     st.error(f"匯入失敗：{exc}")
 
-        semesters = cached_course_semesters()
-        if semesters:
-            st.dataframe(pd.DataFrame(semesters), use_container_width=True, hide_index=True)
-            selected = st.selectbox("選擇學期", [row["semester"] for row in semesters])
-            a, b, c = st.columns(3)
-            if a.button("啟用學期", use_container_width=True):
-                set_course_semester_active(selected, True)
-                clear_data_cache()
-                st.success("已啟用。")
-            if b.button("停用學期", use_container_width=True):
-                set_course_semester_active(selected, False)
-                clear_data_cache()
-                st.warning("已停用。")
-            if c.button("刪除學期", use_container_width=True):
-                count = delete_course_semester(selected)
-                clear_data_cache()
-                st.warning(f"已刪除 {count} 筆課表資料。")
+        rows = cached_course_blocks_by_semester(selected_semester)
+
+        st.markdown(f"### 已匯入「{selected_semester}」時段")
+        if rows:
+            st.dataframe(
+                pd.DataFrame(rows),
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.caption(f"目前共 {len(rows)} 筆時段資料。")
         else:
-            st.info("目前尚無課表資料。")
+            st.info(f"目前尚無「{selected_semester}」已匯入時段資料。")
+
+        st.divider()
+        st.markdown("### 刪除所選期間課表／占用時段")
+        st.warning(
+            f"此操作只會刪除「{selected_semester}」的時段資料，"
+            "不會影響其他期間。"
+        )
+
+        confirm_delete = st.checkbox(
+            f"我確認要刪除「{selected_semester}」全部時段資料",
+            key=f"confirm_delete_course_{selected_semester}",
+        )
+
+        if st.button(
+            f"刪除「{selected_semester}」全部時段",
+            use_container_width=True,
+            key=f"delete_course_{selected_semester}",
+        ):
+            if not confirm_delete:
+                st.error("請先勾選刪除確認。")
+            else:
+                deleted_count = delete_course_blocks_by_semester(
+                    selected_semester
+                )
+                clear_data_cache()
+                st.session_state["course_management_notice"] = (
+                    f"已刪除「{selected_semester}」時段資料，共 {deleted_count} 筆。"
+                )
+                st.rerun()
+
         return None
 
     if section == "協助借用":
@@ -2376,7 +2462,7 @@ def admin_page():
     return None
 
 
-st.set_page_config(page_title="AU-PCRS V10.25", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="AU-PCRS V10.26", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
 for key, value in {"language": "中文", "user": None, "admin": False, "public_page": "login", "portal_message": ""}.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -2430,8 +2516,8 @@ with st.sidebar:
         st.session_state.language = selected_language
         st.rerun()
 
-    st.caption("AU-PCRS V10.25")
-    st.caption("Winter Break Period Setup Edition")
+    st.caption("AU-PCRS V10.26")
+    st.caption("Winter Break Schedule Import Edition")
     if st.button(t["logout"], use_container_width=True, key="sidebar_logout"):
         st.session_state.user = None
         st.session_state.admin = False

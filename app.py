@@ -95,7 +95,7 @@ def admin_password():
             return str(st.secrets["admin"]["password"])
     except Exception:
         pass
-    return os.getenv("ADMIN_PASSWORD", "Asiapsy5712!")
+    return os.getenv("ADMIN_PASSWORD", "admin123")
 
 
 def valid_email(value):
@@ -736,23 +736,22 @@ def render_public_announcements():
         unsafe_allow_html=True,
     )
 
-    period = cached_active_period()
-    if lang == "English":
-        if period:
-            st.success(
-                f'Current semester: {period["semester"]} | '
-                f'Reservation period: {period["start_date"]} – {period["end_date"]}'
-            )
+    active_periods = cached_active_periods()
+    if active_periods:
+        active_text = "；".join(
+            f"{period['semester']}｜"
+            f"{period['start_date']}～{period['end_date']}"
+            for period in active_periods
+        )
+        if lang == "English":
+            st.success(f"Active Periods: {active_text}")
         else:
-            st.warning("No classroom reservation period has been configured.")
+            st.success(f"目前啟用期間：{active_text}")
     else:
-        if period:
-            st.success(
-                f'目前開放學期：{period["semester"]}｜'
-                f'借用期間：{period["start_date"]} ～ {period["end_date"]}'
-            )
+        if lang == "English":
+            st.warning("No classroom reservation period is currently active.")
         else:
-            st.warning("目前尚未設定教室借用開放期間。")
+            st.warning("目前沒有啟用中的教室借用期間。")
 
     notices = cached_announcements(True)
     if notices:
@@ -922,7 +921,7 @@ def login_page():
     with q4:
         if st.button(f'▥  {p["news_title"]}\n\n{p["news_sub"]}', use_container_width=True, key="quick_news"): _set_public_page("news")
     copyright_text="© 2026 Department of Psychology, Asia University" if lang=="English" else "© 2026 亞洲大學心理學系"
-    st.markdown(f'<div class="footer-note">AU-PCRS V10.28 Active Periods Display Text Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="footer-note">AU-PCRS V10.29 Active Periods Banner Fix Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
     return None
 
 
@@ -940,12 +939,17 @@ def render_dashboard() -> None:
         "請使用功能選單進行教室借用或查詢。為縮短手機等待時間，統計資料改為需要時再載入。"
     )
 
-    period = cached_active_period()
-    if period:
+    active_periods = cached_active_periods()
+    if active_periods:
+        active_text = "；".join(
+            f"{period['semester']}｜"
+            f"{period['start_date']}～{period['end_date']}"
+            for period in active_periods
+        )
         st.success(
-            f'Current semester: {period["semester"]} | {period["start_date"]} – {period["end_date"]}'
+            f"Active Periods: {active_text}"
             if is_english else
-            f'目前開放：{period["semester"]}｜{period["start_date"]}～{period["end_date"]}'
+            f"目前啟用期間：{active_text}"
         )
 
     load_stats = st.toggle(
@@ -2494,7 +2498,7 @@ def admin_page():
     return None
 
 
-st.set_page_config(page_title="AU-PCRS V10.28", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="AU-PCRS V10.29", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
 for key, value in {"language": "中文", "user": None, "admin": False, "public_page": "login", "portal_message": ""}.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -2548,8 +2552,8 @@ with st.sidebar:
         st.session_state.language = selected_language
         st.rerun()
 
-    st.caption("AU-PCRS V10.28")
-    st.caption("Active Periods Display Text Edition")
+    st.caption("AU-PCRS V10.29")
+    st.caption("Active Periods Banner Fix Edition")
     if st.button(t["logout"], use_container_width=True, key="sidebar_logout"):
         st.session_state.user = None
         st.session_state.admin = False

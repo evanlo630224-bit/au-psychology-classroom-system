@@ -411,9 +411,52 @@ def delete_authorized_users_by_type(user_type):
 
 def get_all_authorized_users():
     with engine.connect() as c:return _rows(c.execute(select(authorized_users).order_by(authorized_users.c.user_type,authorized_users.c.identification_code)))
-def save_open_period(semester,start_date,end_date):
+def save_open_period(semester, start_date, end_date):
+    """Create/update one period and enable it without disabling other periods."""
+    start_date = _date(start_date)
+    end_date = _date(end_date)
+
+    if start_date > end_date:
+        raise ValueError("結束日期不得早於開始日期。")
+
     with engine.begin() as c:
-        c.execute(update(open_periods).values(is_active=False)); c.execute(insert(open_periods).values(semester=semester,start_date=_date(start_date),end_date=_date(end_date),is_active=True,created_at=datetime.now()))
+        existing = c.execute(
+            select(open_periods)
+            .where(open_periods.c.semester == semester)
+            .order_by(open_periods.c.id.desc())
+            .limit(1)
+        ).first()
+
+        if existing:
+            period_id = existing._mapping["id"]
+            c.execute(
+                update(open_periods)
+                .where(open_periods.c.id == period_id)
+                .values(
+                    start_date=start_date,
+                    end_date=end_date,
+                    is_active=True,
+                )
+            )
+        else:
+            result = c.execute(
+                insert(open_periods).values(
+                    semester=semester,
+                    start_date=start_date,
+                    end_date=end_date,
+                    is_active=True,
+                    created_at=datetime.now(),
+                )
+            )
+            period_id = int(result.inserted_primary_key[0])
+
+    log_action(
+        "SAVE_OPEN_PERIOD",
+        "open_period",
+        str(period_id),
+        f"{semester}: {start_date}~{end_date}, active=True",
+    )
+    return period_id
 
 def ensure_default_reservation_periods():
     """Ensure future predefined periods exist without activating them."""
@@ -447,6 +490,7 @@ def get_all_open_periods():
 
 
 def set_open_period_active(period_id, active=True):
+    """Enable/disable one period without changing any other period."""
     period_id = int(period_id)
 
     with engine.begin() as c:
@@ -458,9 +502,6 @@ def set_open_period_active(period_id, active=True):
 
         if not target:
             raise ValueError("找不到指定的借用期間。")
-
-        if active:
-            c.execute(update(open_periods).values(is_active=False))
 
         c.execute(
             update(open_periods)
@@ -476,11 +517,46 @@ def set_open_period_active(period_id, active=True):
     )
     return True
 
+def get_active_open_periods():
+    """Return every active reservation period."""
+    with engine.connect() as c:
+        rows = c.execute(
+            select(open_periods)
+            .where(open_periods.c.is_active.is_(True))
+            .order_by(open_periods.c.start_date.asc(), open_periods.c.id.asc())
+        ).all()
+    return [dict(row._mapping) for row in rows]
+
+
+def get_active_period_for_date(booking_date):
+    """Return an active period that contains the requested booking date."""
+    booking_day = _date(booking_date)
+    with engine.connect() as c:
+        row = c.execute(
+            select(open_periods)
+            .where(and_(
+                open_periods.c.is_active.is_(True),
+                open_periods.c.start_date <= booking_day,
+                open_periods.c.end_date >= booking_day,
+            ))
+            .order_by(open_periods.c.start_date.desc())
+            .limit(1)
+        ).first()
+    return dict(row._mapping) if row else None
+
 
 
 def get_active_open_period():
-    with engine.connect() as c:r=c.execute(select(open_periods).where(open_periods.c.is_active.is_(True)).order_by(open_periods.c.id.desc()).limit(1)).first()
-    return dict(r._mapping) if r else None
+    """Backward-compatible helper: return the earliest active period."""
+    with engine.connect() as c:
+        row = c.execute(
+            select(open_periods)
+            .where(open_periods.c.is_active.is_(True))
+            .order_by(open_periods.c.start_date.asc(), open_periods.c.id.asc())
+            .limit(1)
+        ).first()
+    return dict(row._mapping) if row else None
+
 def add_course_blocks(df,semester,replace=False):
     req={"教室","星期","開始時間","結束時間","課程名稱","教師"}; missing=req-set(df.columns)
     if missing: raise ValueError("Excel 缺少欄位："+"、".join(sorted(missing)))

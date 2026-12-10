@@ -95,7 +95,7 @@ def admin_password():
             return str(st.secrets["admin"]["password"])
     except Exception:
         pass
-    return os.getenv("ADMIN_PASSWORD", "Asiapsy5712!")
+    return os.getenv("ADMIN_PASSWORD", "admin123")
 
 
 def valid_email(value):
@@ -624,6 +624,16 @@ def cached_database_health():
 def cached_active_period():
     return get_active_open_period()
 
+
+@st.cache_data(ttl=120, show_spinner=False)
+def cached_active_periods():
+    return get_active_open_periods()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def cached_active_period_for_date(booking_date):
+    return get_active_period_for_date(booking_date)
+
 @st.cache_data(ttl=60, show_spinner=False)
 def cached_course_blocks_by_semester(semester):
     return get_course_blocks_by_semester(semester)
@@ -912,7 +922,7 @@ def login_page():
     with q4:
         if st.button(f'▥  {p["news_title"]}\n\n{p["news_sub"]}', use_container_width=True, key="quick_news"): _set_public_page("news")
     copyright_text="© 2026 Department of Psychology, Asia University" if lang=="English" else "© 2026 亞洲大學心理學系"
-    st.markdown(f'<div class="footer-note">AU-PCRS V10.26 Winter Break Schedule Import Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="footer-note">AU-PCRS V10.27 Multi Active Periods Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
     return None
 
 
@@ -966,35 +976,18 @@ def reserve():
     lang = st.session_state.language
     is_english = lang == "English"
 
-    # Reservation rule:
-    # 1. Before the configured opening period, advance booking starts exactly
-    #    on the opening date.
-    # 2. During the opening period, the earliest reservation date is N+1.
-    period = cached_active_period()
-    today = date.today()
+    # Build valid date windows from every active period.
+    windows = reservation_date_windows()
+    if not windows:
+        st.warning(
+            "There is currently no active reservation period available."
+            if is_english else
+            "目前沒有可借用的開放期間。"
+        )
+        return None
 
-    if period:
-        period_start = period["start_date"]
-        period_end = period["end_date"]
-        if isinstance(period_start, str):
-            period_start = date.fromisoformat(period_start[:10])
-        if isinstance(period_end, str):
-            period_end = date.fromisoformat(period_end[:10])
-
-        if today < period_start:
-            earliest_date = period_start
-            earliest_rule = "opening_date"
-        elif period_start <= today <= period_end:
-            earliest_date = today + timedelta(days=1)
-            earliest_rule = "n_plus_1"
-        else:
-            earliest_date = None
-            earliest_rule = "closed"
-    else:
-        period_start = None
-        period_end = None
-        earliest_date = None
-        earliest_rule = "no_period"
+    earliest_date = min(w["earliest_date"] for w in windows)
+    latest_date = max(w["end_date"] for w in windows)
 
     conflict_notice = st.session_state.pop("booking_conflict_notice", None)
     if conflict_notice:
@@ -1021,33 +1014,24 @@ def reserve():
         if is_english else
         f"登入者：{user['name']}（{user['user_type']}）"
     )
-    if earliest_rule == "opening_date":
-        st.caption(
-            f"Earliest available reservation date: {earliest_date} "
-            "(system opening date)"
-            if is_english else
-            f"最早可申請日期：{earliest_date}（系統開放起始日）"
+    period_lines = []
+    for window in windows:
+        rule_text = (
+            "system opening date"
+            if window["rule"] == "opening_date" and is_english
+            else "系統開放起始日"
+            if window["rule"] == "opening_date"
+            else "N+1"
         )
-    elif earliest_rule == "n_plus_1":
-        st.caption(
-            f"Earliest available reservation date: {earliest_date} (N+1 rule)"
-            if is_english else
-            f"最早可申請日期：{earliest_date}（送出當日 N+1 日）"
+        period_lines.append(
+            f"{window['semester']}："
+            f"{window['earliest_date']}～{window['end_date']}（{rule_text}）"
         )
-    elif earliest_rule == "closed":
-        st.warning(
-            "The reservation period has ended."
-            if is_english else
-            "目前借用開放期間已結束，暫不受理新的借用申請。"
-        )
-        return None
-    else:
-        st.warning(
-            "No active reservation period is configured."
-            if is_english else
-            "目前尚未設定有效的借用開放期間。"
-        )
-        return None
+
+    st.caption(
+        ("Available periods: " if is_english else "可借用期間：")
+        + "；".join(period_lines)
+    )
 
     with st.form("booking"):
         left, right = st.columns(2)
@@ -1056,7 +1040,7 @@ def reserve():
                 "Reservation Date" if is_english else "借用日期",
                 value=earliest_date,
                 min_value=earliest_date,
-                max_value=period_end if period_end else None,
+                max_value=latest_date,
             )
             room = st.selectbox("Classroom" if is_english else "教室", ROOMS)
             start_time = st.selectbox("Start Time" if is_english else "開始時間", [x for x, _ in SLOTS])
@@ -1073,27 +1057,13 @@ def reserve():
     if submitted:
         st.session_state.pop("booking_receipt", None)
         st.session_state.pop("booking_conflict_notice", None)
-        if booking_date < earliest_date:
-            if earliest_rule == "opening_date":
-                st.error(
-                    f"Earliest available reservation date is the system opening date: "
-                    f"{earliest_date}."
-                    if is_english else
-                    f"目前尚未進入借用期間，最早可借用日期為系統開放起始日 "
-                    f"{earliest_date}。"
-                )
-            else:
-                st.error(
-                    f"Earliest available reservation date is {earliest_date} (N+1)."
-                    if is_english else
-                    f"目前已進入借用期間，最早可借用日期為 {earliest_date}（N+1）。"
-                )
-            return
-        if period_end and booking_date > period_end:
+        matched_window = match_reservation_window(booking_date)
+        if not matched_window:
             st.error(
-                f"The reservation date must be on or before {period_end}."
+                "The selected date is outside all active reservation periods, "
+                "or is earlier than that period's earliest reservable date."
                 if is_english else
-                f"借用日期不得超過目前開放期間截止日 {period_end}。"
+                "所選日期不在任何已啟用的借用期間，或尚未達該期間最早可借用日期。"
             )
             return
         if not phone.strip() or not email.strip() or not reason.strip():
@@ -1101,21 +1071,6 @@ def reserve():
             return
         if not valid_phone(phone) or not valid_email(email) or start_time >= end_time:
             st.error("Invalid input format." if is_english else "輸入格式不正確。")
-            return
-
-        if not period:
-            st.error(
-                "No active reservation period is configured."
-                if is_english else
-                "目前尚未設定有效的借用開放期間。"
-            )
-            return
-        if not (period_start <= booking_date <= period_end):
-            st.error(
-                "The selected date is outside the reservation period."
-                if is_english else
-                "所選日期不在開放期間。"
-            )
             return
 
         course_conflict = get_course_conflict(
@@ -1534,6 +1489,62 @@ def roster_search_text(record):
     ).lower()
 
 
+def reservation_date_windows(today=None):
+    """
+    Return valid teacher/student date windows for all active periods.
+
+    Before a period begins: earliest = that period's opening date.
+    During a period: earliest = today + 1 day (N+1).
+    Ended periods are ignored.
+    """
+    today = today or date.today()
+    windows = []
+
+    for period in cached_active_periods():
+        start = period["start_date"]
+        end = period["end_date"]
+
+        if isinstance(start, str):
+            start = date.fromisoformat(start[:10])
+        if isinstance(end, str):
+            end = date.fromisoformat(end[:10])
+
+        if today > end:
+            continue
+
+        if today < start:
+            earliest = start
+            rule = "opening_date"
+        else:
+            earliest = today + timedelta(days=1)
+            rule = "n_plus_1"
+
+        if earliest <= end:
+            windows.append({
+                "semester": period["semester"],
+                "start_date": start,
+                "end_date": end,
+                "earliest_date": earliest,
+                "rule": rule,
+            })
+
+    return windows
+
+
+def match_reservation_window(booking_date):
+    booking_day = (
+        booking_date
+        if isinstance(booking_date, date)
+        else date.fromisoformat(str(booking_date)[:10])
+    )
+
+    for window in reservation_date_windows():
+        if window["earliest_date"] <= booking_day <= window["end_date"]:
+            return window
+    return None
+
+
+
 def admin_page():
     st.markdown("## 管理員後台 / Administration")
 
@@ -1804,12 +1815,13 @@ def admin_page():
         if "open_period_notice" in st.session_state:
             st.success(st.session_state.pop("open_period_notice"))
 
-        current = cached_active_period()
-        if current:
-            st.info(
-                f"目前啟用：{current['semester']}｜"
-                f"{current['start_date']} ～ {current['end_date']}"
+        active_periods = cached_active_periods()
+        if active_periods:
+            active_text = "；".join(
+                f"{p['semester']}｜{p['start_date']}～{p['end_date']}"
+                for p in active_periods
             )
+            st.info(f"目前啟用期間：{active_text}")
         else:
             st.warning("目前沒有啟用中的借用期間。")
 
@@ -1869,7 +1881,7 @@ def admin_page():
 
         st.caption(
             "115年寒假已預先建立：2027/01/11～2027/02/21，"
-            "目前預設為「不啟用」。待正式開放時，再選取該期間並按「啟用選定期間」。"
+            "目前預設為「不啟用」。需要時可單獨啟用；啟用後可與 115-1 同時開放。"
         )
 
         st.divider()
@@ -1891,7 +1903,7 @@ def admin_page():
 
         semester = st.text_input(
             "學期／期間名稱",
-            value=current["semester"] if current else "115-1",
+            value="115-1",
         )
 
         if st.button("儲存並啟用", use_container_width=True):
@@ -2125,22 +2137,37 @@ def admin_page():
             f"{selected_user.get('email') or 'Email：待填寫'}"
         )
 
-        active_period = cached_active_period()
-        if not active_period:
-            st.error("目前尚未設定有效的借用開放期間。")
+        active_periods = cached_active_periods()
+        if not active_periods:
+            st.error("目前尚未設定任何啟用中的借用期間。")
             return None
 
-        period_start = active_period["start_date"]
-        period_end = active_period["end_date"]
-        if isinstance(period_start, str):
-            period_start = date.fromisoformat(period_start[:10])
-        if isinstance(period_end, str):
-            period_end = date.fromisoformat(period_end[:10])
+        today = date.today()
+        admin_periods = []
+        for p in active_periods:
+            p_start = p["start_date"]
+            p_end = p["end_date"]
+            if isinstance(p_start, str):
+                p_start = date.fromisoformat(p_start[:10])
+            if isinstance(p_end, str):
+                p_end = date.fromisoformat(p_end[:10])
 
-        admin_min_date = max(date.today(), period_start)
-        if admin_min_date > period_end:
-            st.error("目前不在借用開放期間內。")
+            if today <= p_end:
+                admin_periods.append({
+                    **p,
+                    "start_date": p_start,
+                    "end_date": p_end,
+                })
+
+        if not admin_periods:
+            st.error("目前所有啟用中的借用期間皆已結束。")
             return None
+
+        admin_min_date = min(
+            max(today, p["start_date"])
+            for p in admin_periods
+        )
+        admin_max_date = max(p["end_date"] for p in admin_periods)
 
         with st.form("admin_assisted_booking_form"):
             left, right = st.columns(2)
@@ -2149,7 +2176,7 @@ def admin_page():
                     "借用日期",
                     value=admin_min_date,
                     min_value=admin_min_date,
-                    max_value=period_end,
+                    max_value=admin_max_date,
                     key="assist_date",
                 )
                 assist_room = st.selectbox(
@@ -2202,6 +2229,11 @@ def admin_page():
             assist_email = assist_email.strip()
             if assist_start >= assist_end:
                 st.error("結束時間必須晚於開始時間。")
+                return None
+
+            assist_period = cached_active_period_for_date(str(assist_date))
+            if not assist_period:
+                st.error("所選日期不在任何已啟用的借用期間。")
                 return None
 
             course_conflict = get_course_conflict(
@@ -2462,7 +2494,7 @@ def admin_page():
     return None
 
 
-st.set_page_config(page_title="AU-PCRS V10.26", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="AU-PCRS V10.27", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
 for key, value in {"language": "中文", "user": None, "admin": False, "public_page": "login", "portal_message": ""}.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -2516,8 +2548,8 @@ with st.sidebar:
         st.session_state.language = selected_language
         st.rerun()
 
-    st.caption("AU-PCRS V10.26")
-    st.caption("Winter Break Schedule Import Edition")
+    st.caption("AU-PCRS V10.27")
+    st.caption("Multi Active Periods Edition")
     if st.button(t["logout"], use_container_width=True, key="sidebar_logout"):
         st.session_state.user = None
         st.session_state.admin = False

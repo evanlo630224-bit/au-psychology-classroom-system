@@ -95,7 +95,7 @@ def admin_password():
             return str(st.secrets["admin"]["password"])
     except Exception:
         pass
-    return os.getenv("ADMIN_PASSWORD", "Asiapsy5712!")
+    return os.getenv("ADMIN_PASSWORD", "admin123")
 
 
 def valid_email(value):
@@ -921,7 +921,7 @@ def login_page():
     with q4:
         if st.button(f'▥  {p["news_title"]}\n\n{p["news_sub"]}', use_container_width=True, key="quick_news"): _set_public_page("news")
     copyright_text="© 2026 Department of Psychology, Asia University" if lang=="English" else "© 2026 亞洲大學心理學系"
-    st.markdown(f'<div class="footer-note">AU-PCRS V10.29 Active Periods Banner Fix Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="footer-note">AU-PCRS V10.30 Winter Break Name Fix Edition ｜ {copyright_text}</div>', unsafe_allow_html=True)
     return None
 
 
@@ -1884,7 +1884,7 @@ def admin_page():
                 st.rerun()
 
         st.caption(
-            "115年寒假已預先建立：2027/01/11～2027/02/21，"
+            "116年寒假已預先建立：2027/01/11～2027/02/21，"
             "目前預設為「不啟用」。需要時可單獨啟用；啟用後可與 115-1 同時開放。"
         )
 
@@ -1975,9 +1975,9 @@ def admin_page():
             f"{'啟用' if selected_period['is_active'] else '不啟用'}"
         )
 
-        if selected_semester == "115年寒假":
+        if selected_semester == "116年寒假":
             st.caption(
-                "可單獨匯入 115年寒假（116/1/11～116/2/21）的教室占用時段。"
+                "可單獨匯入 116年寒假（116/1/11～116/2/21）的教室占用時段。"
                 "寒假資料與 115-1 課表分開保存，不會互相覆蓋。"
             )
 
@@ -2498,7 +2498,7 @@ def admin_page():
     return None
 
 
-st.set_page_config(page_title="AU-PCRS V10.29", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="AU-PCRS V10.30", page_icon="🧠", layout="wide", initial_sidebar_state="expanded")
 for key, value in {"language": "中文", "user": None, "admin": False, "public_page": "login", "portal_message": ""}.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -2552,8 +2552,8 @@ with st.sidebar:
         st.session_state.language = selected_language
         st.rerun()
 
-    st.caption("AU-PCRS V10.29")
-    st.caption("Active Periods Banner Fix Edition")
+    st.caption("AU-PCRS V10.30")
+    st.caption("Winter Break Name Fix Edition")
     if st.button(t["logout"], use_container_width=True, key="sidebar_logout"):
         st.session_state.user = None
         st.session_state.admin = False

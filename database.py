@@ -458,19 +458,64 @@ def save_open_period(semester, start_date, end_date):
     )
     return period_id
 
+
+def migrate_winter_break_name():
+    """
+    Migrate legacy winter-break data from 115年寒假 to 116年寒假.
+    Both the reservation period and imported course/occupancy rows are updated.
+    """
+    old_name = "115年寒假"
+    new_name = "116年寒假"
+
+    with engine.begin() as conn:
+        old_period = conn.execute(
+            select(open_periods)
+            .where(open_periods.c.semester == old_name)
+            .limit(1)
+        ).first()
+
+        new_period = conn.execute(
+            select(open_periods)
+            .where(open_periods.c.semester == new_name)
+            .limit(1)
+        ).first()
+
+        if old_period and not new_period:
+            conn.execute(
+                update(open_periods)
+                .where(open_periods.c.id == old_period._mapping["id"])
+                .values(semester=new_name)
+            )
+        elif old_period and new_period:
+            # Preserve the new-name period and remove the duplicate legacy period.
+            conn.execute(
+                delete(open_periods)
+                .where(open_periods.c.id == old_period._mapping["id"])
+            )
+
+        conn.execute(
+            update(course_blocks)
+            .where(course_blocks.c.semester == old_name)
+            .values(semester=new_name)
+        )
+
+    return True
+
+
+
 def ensure_default_reservation_periods():
     """Ensure future predefined periods exist without activating them."""
     with engine.begin() as c:
         winter = c.execute(
             select(open_periods)
-            .where(open_periods.c.semester == "115年寒假")
+            .where(open_periods.c.semester == "116年寒假")
             .limit(1)
         ).first()
 
         if not winter:
             c.execute(
                 insert(open_periods).values(
-                    semester="115年寒假",
+                    semester="116年寒假",
                     start_date=_date("2027-01-11"),
                     end_date=_date("2027-02-21"),
                     is_active=False,
@@ -1589,6 +1634,7 @@ def initialize_database_once():
     """Fast startup with active booking uniqueness protection."""
     metadata.create_all(engine)
     ensure_active_booking_unique_index()
+    migrate_winter_break_name()
     ensure_default_reservation_periods()
     return True
 
